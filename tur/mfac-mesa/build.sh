@@ -4,6 +4,8 @@ TERMUX_PKG_LICENSE="MIT"
 TERMUX_PKG_LICENSE_FILE="docs/license.rst"
 TERMUX_PKG_MAINTAINER="@lfdevs"
 TERMUX_PKG_VERSION="27.0.0-devel-20261129-r2"
+# Fork build: source stays at the r2 tag; adds 0023 (freedreno fence_fd leak fix, lfdevs/mesa-for-android-container#141).
+TERMUX_PKG_REVISION=1
 TERMUX_PKG_SRCURL=(
 	https://github.com/lfdevs/mesa-for-android-container/archive/refs/tags/mesa-${TERMUX_PKG_VERSION}.tar.gz
 	https://gitlab.freedesktop.org/virgl/venus-protocol/-/archive/v1.1.3/venus-protocol-v1.1.3.tar.gz

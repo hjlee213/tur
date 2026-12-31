@@ -1,0 +1,67 @@
+name: Build mfac-mesa (aarch64, fork)
+
+# Fork-only, single-package build. Runs only on the mfac-mesa-fencefd branch
+# (and manually). Mirrors the steps of packages.yml for one package and one
+# architecture. It does not upload to any apt repository.
+
+on:
+  push:
+    branches:
+      - mfac-mesa-fencefd
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mfac-mesa-aarch64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+    - name: Clone repository
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+
+    - name: Merge build environment
+      run: ./setup-environment.sh
+
+    - name: Enable zram
+      uses: ./.github/actions/zram
+      with:
+        algorithm: zstd
+        size: 16G
+        priority: 100
+        device_name: /dev/zram0
+
+    - name: Start package builder container
+      run: ./scripts/run-docker.sh true
+
+    - name: Build mfac-mesa for aarch64
+      run: ./scripts/run-docker.sh ./build-package.sh -I -C -a aarch64 mfac-mesa
+
+    - name: Collect .deb files
+      run: |
+        mkdir -p debs
+        for d in output tur/output; do
+          if [ -d "$d" ]; then
+            find "$d" -maxdepth 1 -type f -name 'mfac-mesa*.deb' -exec cp -v {} debs/ \;
+          fi
+        done
+        if ! ls debs/mfac-mesa*.deb >/dev/null 2>&1; then
+          echo "::error::No mfac-mesa .deb was produced"
+          exit 1
+        fi
+        (cd debs && sha256sum *.deb | tee SHA256SUMS)
+
+    - name: Store mfac-mesa .deb files
+      uses: actions/upload-artifact@v6
+      with:
+        name: mfac-mesa-aarch64-${{ github.sha }}
+        path: debs/
+        if-no-files-found: error
+        retention-days: 14

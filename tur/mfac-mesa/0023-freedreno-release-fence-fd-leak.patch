@@ -1,0 +1,109 @@
+diff --git a/src/freedreno/drm/freedreno_drmif.h b/src/freedreno/drm/freedreno_drmif.h
+index bdf1dde..0f95804 100644
+--- a/src/freedreno/drm/freedreno_drmif.h
++++ b/src/freedreno/drm/freedreno_drmif.h
+@@ -120,6 +120,7 @@ struct fd_fence *fd_fence_ref(struct fd_fence *f);
+ struct fd_fence *fd_fence_ref_locked(struct fd_fence *f);
+ void fd_fence_del(struct fd_fence *f);
+ void fd_fence_del_locked(struct fd_fence *f);
++void fd_fence_release_fd(struct fd_fence *f);
+ void fd_fence_flush(struct fd_fence *f);
+ int fd_fence_wait(struct fd_fence *f);
+ 
+diff --git a/src/freedreno/drm/freedreno_pipe.c b/src/freedreno/drm/freedreno_pipe.c
+index c2a008f..8b078cf 100644
+--- a/src/freedreno/drm/freedreno_pipe.c
++++ b/src/freedreno/drm/freedreno_pipe.c
+@@ -277,6 +277,28 @@ fd_fence_del_locked(struct fd_fence *f)
+    free(f);
+ }
+ 
++/**
++ * Release the optional sync_file fd once the owning pipe_fence_handle no
++ * longer needs it, so long-lived BOs referencing this fd_fence in bo->fences[]
++ * do not keep kernel sync_file fds open indefinitely.
++ */
++void
++fd_fence_release_fd(struct fd_fence *f)
++{
++   if (!f->use_fence_fd || f->pipe->wait_uses_fence_fd)
++      return;
++
++   fd_fence_flush(f);
++
++   simple_mtx_lock(&fence_lock);
++   if (f->fence_fd != -1) {
++      close(f->fence_fd);
++      f->fence_fd = -1;
++   }
++   f->use_fence_fd = false;
++   simple_mtx_unlock(&fence_lock);
++}
++
+ /**
+  * Wait until corresponding submit is flushed to kernel
+  */
+diff --git a/src/freedreno/drm/freedreno_priv.h b/src/freedreno/drm/freedreno_priv.h
+index 8feab99..5f310d0 100644
+--- a/src/freedreno/drm/freedreno_priv.h
++++ b/src/freedreno/drm/freedreno_priv.h
+@@ -363,6 +363,7 @@ struct fd_pipe {
+    bool no_implicit_sync;
+ 
+    bool is_64bit;
++   bool wait_uses_fence_fd;
+ 
+    struct fd_bo *control_mem;
+    volatile struct fd_pipe_control *control;
+diff --git a/src/freedreno/drm/virtio/virtio_pipe.c b/src/freedreno/drm/virtio/virtio_pipe.c
+index 2f50cb1..e8820b1 100644
+--- a/src/freedreno/drm/virtio/virtio_pipe.c
++++ b/src/freedreno/drm/virtio/virtio_pipe.c
+@@ -253,6 +253,7 @@ virtio_pipe_new(struct fd_device *dev, enum fd_pipe_id id, uint32_t prio)
+    pipe = &virtio_pipe->base;
+ 
+    pipe->funcs = &funcs;
++   pipe->wait_uses_fence_fd = true;
+ 
+    /* initialize before get_param(): */
+    pipe->dev = dev;
+diff --git a/src/gallium/drivers/freedreno/freedreno_fence.c b/src/gallium/drivers/freedreno/freedreno_fence.c
+index b6c93b2..2d58ccd 100644
+--- a/src/gallium/drivers/freedreno/freedreno_fence.c
++++ b/src/gallium/drivers/freedreno/freedreno_fence.c
+@@ -21,8 +21,10 @@ fence_set_fd(struct pipe_fence_handle *fence, int fence_fd)
+ {
+    assert(fence_fd >= 0);
+ 
+-   if (fence->use_fence_fd && fence->fence)
++   if (fence->use_fence_fd && fence->fence) {
++      fd_fence_release_fd(fence->fence);
+       fd_fence_del(fence->fence);
++   }
+ 
+    fence->use_fence_fd = true;
+    fence->fence = fd_fence_new(fence->pipe, fence->use_fence_fd);
+@@ -106,9 +108,12 @@ fd_fence_destroy(struct pipe_fence_handle *fence)
+ 
+    if (fence->syncobj)
+       drmSyncobjDestroy(fd_device_fd(fence->screen->dev), fence->syncobj);
+-   fd_pipe_del(fence->pipe);
+-   if (fence->fence)
++   if (fence->fence) {
++      if (fence->use_fence_fd)
++         fd_fence_release_fd(fence->fence);
+       fd_fence_del(fence->fence);
++   }
++   fd_pipe_del(fence->pipe);
+ 
+    FREE(fence);
+ }
+@@ -307,6 +312,8 @@ fd_pipe_fence_server_signal(struct pipe_context *pctx,
+       fence->flushed = false;
+       fence->use_fence_fd = true;
+       if (fence->fence) {
++         if (fence->use_fence_fd)
++            fd_fence_release_fd(fence->fence);
+          fd_fence_del(fence->fence);
+          fence->fence = NULL;
+       }
