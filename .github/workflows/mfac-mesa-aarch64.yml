@@ -28,6 +28,10 @@ jobs:
         fetch-depth: 1
 
     - name: Merge build environment
+      env:
+        # Pinned to the parent of termux/termux-packages 5305278b17, which
+        # made building-system patch 0006 fail to apply on master (2026-12-31).
+        TERMUX_PACKAGES_REF: daf6c4e0d9a3c25d7b73d6e5fbf66fc6179d429a
       run: ./setup-environment.sh
 
     - name: Enable zram

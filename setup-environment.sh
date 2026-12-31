@@ -19,6 +19,11 @@ else
 	git clone https://github.com/termux/termux-packages.git
 fi
 
+# Optional pin (fork CI): build against a known-good termux-packages commit
+if [ -n "${TERMUX_PACKAGES_REF:-}" ]; then
+	git -C ./termux-packages checkout --detach "$TERMUX_PACKAGES_REF"
+fi
+
 # Remove old stuffs
 rm -rf {ndk-patches,packages,x11-packages,root-packages,scripts,build-all.sh,build-package.sh,clean.sh}
 rm -rf .github/actions/zram
